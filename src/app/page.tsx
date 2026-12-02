@@ -1,17 +1,17 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import {
-  loginUrl,
-  isLoggedIn,
-  clearAccessToken,
-  getUserProfile,
-  type UserProfile,
-} from "@/lib/auth";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { loginUrl, clearAccessToken, esAdmin, type UserProfile } from "@/lib/auth";
+import { versionDe, NOMBRE_VERSION, type Version } from "@/lib/versiones";
+import { enviar as enviarActividad, registrar } from "@/lib/actividad";
 import { apiFetch } from "@/lib/api";
+import { notificarCambioSesion, useSesion } from "@/lib/sesion";
 import { buscarLocales, buscarOfertas, localesDeRespaldo } from "@/lib/publico";
 import OfertasSection from "./components/OfertasSection";
 import MapaSection from "./components/MapaSection";
+import Notificaciones from "./components/Notificaciones";
 
 // ────────────────────────────────────────────
 //  Tipos
@@ -95,30 +95,36 @@ function ProfileMenu({
 function Header() {
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [loggedIn, setLoggedIn] = useState(false);
-  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const { loggedIn, profile } = useSesion();
+  const router = useRouter();
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 20);
     window.addEventListener("scroll", onScroll);
-    setLoggedIn(isLoggedIn());
-    setProfile(getUserProfile());
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
   const handleLogin = () => {
-    window.location.href = loginUrl();
+    window.location.assign(loginUrl());
   };
 
   const handleLogout = () => {
+    registrar("LOGOUT");
+    enviarActividad();
     clearAccessToken();
-    window.location.href = "/";
+    notificarCambioSesion();
+    router.replace("/");
   };
 
+  const version = versionDe(profile);
   const navLinks = [
     { href: "#inicio", label: "Inicio" },
-    { href: "#ofertas", label: "Ofertas" },
-    { href: "#mapa", label: "Mapa" },
+    ...(version >= 2
+      ? [
+          { href: "#ofertas", label: "Ofertas" },
+          { href: "#mapa", label: "Mapa" },
+        ]
+      : []),
     { href: "#sobre-nosotros", label: "Sobre Nosotros" },
   ];
 
@@ -188,7 +194,35 @@ function Header() {
         {/* CTA */}
         <div className="hidden md:flex items-center gap-3">
           {loggedIn ? (
-            <ProfileMenu profile={profile} onLogout={handleLogout} />
+            <>
+              <span
+                id="insignia-version"
+                title={NOMBRE_VERSION[version]}
+                className="px-2.5 py-1 text-xs font-bold rounded-full bg-[#C3A69A]/25 text-[#563B2D]"
+              >
+                v{version}
+              </span>
+              {esAdmin(profile) && (
+                <>
+                  <Link
+                    id="link-admin"
+                    href="/admin"
+                    className="px-4 py-2 text-sm font-semibold text-[#563B2D] border border-[#C3A69A] rounded-full hover:border-[#A46C54] hover:text-[#A46C54] transition-all"
+                  >
+                    Dashboard
+                  </Link>
+                  <Link
+                    id="link-ingenieria"
+                    href="/ingenieria"
+                    className="px-4 py-2 text-sm font-semibold text-[#563B2D] border border-[#C3A69A] rounded-full hover:border-[#A46C54] hover:text-[#A46C54] transition-all"
+                  >
+                    Ingeniería
+                  </Link>
+                </>
+              )}
+              {version >= 2 && <Notificaciones />}
+              <ProfileMenu profile={profile} onLogout={handleLogout} />
+            </>
           ) : (
             <button
               id="btn-login"
@@ -234,6 +268,16 @@ function Header() {
               {link.label}
             </a>
           ))}
+          {loggedIn && esAdmin(profile) && (
+            <>
+              <Link href="/admin" className="text-sm font-semibold text-[#A46C54] py-2">
+                Dashboard en tiempo real
+              </Link>
+              <Link href="/ingenieria" className="text-sm font-semibold text-[#A46C54] py-2">
+                Panel de ingeniería
+              </Link>
+            </>
+          )}
           <div className="flex gap-3 pt-2 border-t border-[#D1C9C5]/50">
             {loggedIn ? (
               <div className="flex-1 flex items-center gap-3">
@@ -275,7 +319,13 @@ function Header() {
 // ────────────────────────────────────────────
 //  Hero
 // ────────────────────────────────────────────
-function HeroSection({ onBuscar }: { onBuscar: (restriccion: string, comuna: string) => void }) {
+function HeroSection({
+  onBuscar,
+  version,
+}: {
+  onBuscar: (restriccion: string, comuna: string) => void;
+  version: Version;
+}) {
   const [restriccion, setRestriccion] = useState<Restriccion>("");
   const [comuna, setComuna] = useState("");
   const [totales, setTotales] = useState<{ locales: number | null; ofertas: number | null }>({
@@ -284,15 +334,17 @@ function HeroSection({ onBuscar }: { onBuscar: (restriccion: string, comuna: str
   });
 
   useEffect(() => {
+    if (version < 2) return;
     buscarOfertas({ size: 1 })
       .then((p) => setTotales((t) => ({ ...t, ofertas: p.totalElementos })))
       .catch(() => {});
     buscarLocales({})
       .then((p) => setTotales((t) => ({ ...t, locales: p.totalElementos })))
       .catch(() => {});
-  }, []);
+  }, [version]);
 
   const buscar = () => {
+    registrar("BUSQUEDA", { restriccion, comuna: comuna.trim() });
     onBuscar(restriccion, comuna.trim());
     document.getElementById("ofertas")?.scrollIntoView({ behavior: "smooth" });
   };
@@ -372,7 +424,10 @@ function HeroSection({ onBuscar }: { onBuscar: (restriccion: string, comuna: str
           tu restricción alimentaria. Sin gluten, sin lactosa, APLV, vegano y más.
         </p>
 
-        {/* Buscador */}
+        {version < 2 && <AvisoVersion1 />}
+
+        {/* Buscador (v2+) */}
+        {version >= 2 && (
         <div className="bg-white/80 backdrop-blur-sm rounded-2xl shadow-xl border border-[#D1C9C5]/60 p-4 md:p-6 max-w-3xl mx-auto animate-fade-in-up animate-delay-300">
           <div className="flex flex-col md:flex-row gap-3">
             {/* Restricción */}
@@ -447,7 +502,10 @@ function HeroSection({ onBuscar }: { onBuscar: (restriccion: string, comuna: str
           </div>
         </div>
 
-        {/* Estadísticas rápidas */}
+        )}
+
+        {/* Estadísticas rápidas (v2+) */}
+        {version >= 2 && (
         <div className="flex flex-wrap justify-center gap-8 mt-12 animate-fade-in-up animate-delay-400">
           {[
             { valor: totales.locales ?? "—", label: "Locales mapeados" },
@@ -464,6 +522,7 @@ function HeroSection({ onBuscar }: { onBuscar: (restriccion: string, comuna: str
             </div>
           ))}
         </div>
+        )}
       </div>
 
       {/* Scroll indicator */}
@@ -492,14 +551,59 @@ type Local = {
   nivelNombre: string;
 };
 
+// ────────────────────────────────────────────
+//  v1: aviso y tarjeta de sesión
+// ────────────────────────────────────────────
+function AvisoVersion1() {
+  const { loggedIn } = useSesion();
+  return (
+    <div
+      id="aviso-version-1"
+      className="bg-white/80 backdrop-blur-sm rounded-2xl shadow-xl border border-[#D1C9C5]/60 p-6 max-w-2xl mx-auto text-[#563B2D]"
+    >
+      {loggedIn ? (
+        <p className="text-sm">
+          Tu cuenta tiene acceso a la <strong>versión 1</strong>: autenticación con Google mediante Cognito y datos
+          protegidos por JWT. Las ofertas y el mapa del scraper están disponibles desde la versión 2.
+        </p>
+      ) : (
+        <p className="text-sm">
+          Inicia sesión con tu cuenta de Google para ver los locales verificados.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function SesionCard() {
+  const { loggedIn, profile } = useSesion();
+  if (!loggedIn || !profile) return null;
+  const version = versionDe(profile);
+  return (
+    <section id="sesion" className="pt-16 px-6 max-w-6xl mx-auto">
+      <div className="rounded-2xl border border-[#D1C9C5] p-5 bg-white/70 flex flex-wrap gap-6 items-center">
+        <div>
+          <p className="text-xs uppercase tracking-wider text-[#563B2D]/50 font-semibold">Sesión (JWT de Cognito)</p>
+          <p className="font-bold text-[#563B2D]">{profile.name ?? profile.email}</p>
+          <p className="text-sm text-[#563B2D]/60">{profile.email}</p>
+        </div>
+        <div>
+          <p className="text-xs uppercase tracking-wider text-[#563B2D]/50 font-semibold">Grupos</p>
+          <p className="text-sm text-[#563B2D]">{profile.grupos.length ? profile.grupos.join(", ") : "sin grupo"}</p>
+        </div>
+        <div>
+          <p className="text-xs uppercase tracking-wider text-[#563B2D]/50 font-semibold">Versión</p>
+          <p className="text-sm font-semibold text-[#A46C54]">{NOMBRE_VERSION[version]}</p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function LocalesProtegidos() {
-  const [loggedIn, setLoggedIn] = useState(false);
+  const { loggedIn } = useSesion();
   const [locales, setLocales] = useState<Local[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setLoggedIn(isLoggedIn());
-  }, []);
 
   useEffect(() => {
     if (!loggedIn) return;
@@ -952,14 +1056,25 @@ function Footer() {
 export default function HomePage() {
   // Lo que se busca en el hero filtra las ofertas y el mapa
   const [filtro, setFiltro] = useState<{ restriccion?: string; comuna?: string }>({});
+  const { profile } = useSesion();
+  const version = versionDe(profile);
+
+  useEffect(() => {
+    registrar("PAGE_VIEW", { datos: { pagina: "/" } });
+  }, []);
 
   return (
     <div className="flex flex-col min-h-screen">
       <Header />
       <main className="flex-1">
-        <HeroSection onBuscar={(restriccion, comuna) => setFiltro({ restriccion, comuna })} />
-        <OfertasSection restriccionInicial={filtro.restriccion} />
-        <MapaSection restriccionInicial={filtro.restriccion} comunaInicial={filtro.comuna} />
+        <HeroSection version={version} onBuscar={(restriccion, comuna) => setFiltro({ restriccion, comuna })} />
+        <SesionCard />
+        {version >= 2 && (
+          <>
+            <OfertasSection restriccionInicial={filtro.restriccion} />
+            <MapaSection restriccionInicial={filtro.restriccion} comunaInicial={filtro.comuna} />
+          </>
+        )}
         <LocalesProtegidos />
         <FeaturesSection />
         <SafetySection />
